@@ -1,5 +1,5 @@
 name: "GORR"
-author: "rafael-tenable-channel-se"
+author: "Rafael Mello - Tenable Senior Security Engineer"
 description: >
   GORR (Game Over Risk Reduction) — generates an interactive executive dashboard showing which vulnerabilities to remediate
   to cut the Tenable One Exposure Score across N cumulative phases (2–6, default 4: 10%–40%) within a 30-day cycle.
