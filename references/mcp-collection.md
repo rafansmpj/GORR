@@ -41,3 +41,17 @@ Order of calls that produced a complete baseline, plus the workarounds for field
 | Crown Jewel tags (if none exist) | ACR ≥ 9 as critical-asset proxy, labelled "Critical (ACR ≥ 9)" | Tables, method section |
 | Attack-path chokepoints | No chokepoint bonus; column shows "—" | Method section |
 | Findings on some high-AES OT assets | Flag the gap by name (e.g. top-AES devices with no findings returned) | Method section |
+
+## Counting at scale (Scale mode — references/scale-mode.md)
+- `tenable_one_search_findings(limit=1, …)` returns `total`: use it for every number you need. Confirmed on a
+  live tenant (Nov 2026).
+- Filterable on findings: `finding_detection_id` (=), `finding_name` (=), `state` (ACTIVE / RESURFACED / FIXED),
+  `last_updated` (within last N), `tag_names` / the `tag="Category:Value"` parameter, `product`,
+  `finding_vpr_score`. **Not** filterable: `asset_id`, `asset_class`, `ipv4_addresses` — per-asset
+  verification through findings is not possible.
+- Several values in one filter match **any** of them (51 + 10 = 61 verified), so one call counts a whole
+  remediation action.
+- Recount pattern: `[{"property":"finding_detection_id","operator":"=","value":[ids]},
+  {"property":"state","operator":"=","value":["ACTIVE","RESURFACED"]}]` + `tag="Owner:X"`.
+- Untagged share = total − Σ tagged counts; there is no direct "has no tag in category" filter.
+

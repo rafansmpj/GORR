@@ -8,8 +8,10 @@ description: >
   and attack path chokepoint bonuses, keyed on real Tenable plugin IDs. Ships a CSV/JSON ticket tracker (owner from each
   asset's Tenable tag, ticket, assignee, status) re-imported on the next run to verify fixes, plus a carry-over view of
   missed items with their impact on each phase target and a recovery plan. Delivers a gauge, phase cards, progression
-  chart, per-asset, per-plugin and per-owner views, peer benchmark and board summary. Read-only. English and Portuguese.
-version: "1.2.1"
+  chart, per-asset, per-plugin and per-owner views, peer benchmark and board summary. Scale mode plans and tracks
+  200k+ asset and MSSP tenants through the MCP alone, from exact counts and sampled AES evidence. Read-only.
+  English and Portuguese.
+version: "1.6.2"
 license: "MIT"
 type: "skill"
 tier: "unreviewed"
@@ -24,6 +26,8 @@ tags:
   - "identity-exposure"
   - "exposure-view"
   - "asset-ownership"
+  - "large-environments"
+  - "mssp"
   - "c-level"
   - "ciso"
   - "vulnerability-prioritization"

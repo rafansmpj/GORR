@@ -2,7 +2,7 @@
 
 A Claude Desktop skill that works with the Tenable Hexa AI MCP to build a 30-day plan for cutting the Tenable One Exposure Score in cumulative phases of Quick Wins, plus a ticket tracker that proves what actually closed.
 
-**Version 1.2.1** · tracker schema `gorr-tracker/1.2` · see [CHANGELOG](CHANGELOG.md)
+**Version 1.6.2** · tracker schema `gorr-tracker/1.4` · see [CHANGELOG](CHANGELOG.md)
 
 ## What it does
 
@@ -16,7 +16,7 @@ GORR builds an interactive executive dashboard that shows which vulnerabilities 
 - **Carry-over.** Items from past-due phases that are not fixed or not closed are flagged, with their impact on each phase target and a recovery plan (phase, due date, mitigation, escalation L1–L3).
 - **Read-only.** GORR never creates tickets or changes anything in Tenable.
 
-The dashboard (English or Portuguese) includes a run-cycle banner, score gauge, clickable phase cards (By vulnerability, By asset, Tickets, Carry-over), progression chart (planned vs. actual), peer benchmark, and a 30-day ticket tracker.
+The dashboard (English or Portuguese) includes a run-cycle banner, score gauge, a clickable Module → Global filter, a 30-day timeline of the phases and actions (Gantt with today marker and progress), clickable phase cards (By vulnerability, By asset, Tickets, Carry-over), progression chart (planned vs. actual), peer benchmark, and a 30-day ticket tracker.
 
 Audience: C-Level, Board, CISO, VP of IT, remediation teams, MSSP partners and Channel SEs.
 
@@ -53,7 +53,7 @@ The repository root is the skill: `SKILL.md`, `references/` (tracker schema, car
 
 ## Usage
 
-Every run starts with two questions: which Exposure View file to use (uploaded, upload now, pull new, or continue without), and how many phases to plan.
+Every run starts by asking everything up front, in two rounds: first run or follow-up, the Exposure View file (uploaded, upload now, pull new, or continue without) and the report language; then the number of phases, the owner tag category, the Crown Jewel tag and the target score. After that it runs to the end without stopping.
 
 ```
 "Run GORR with 4 phases"
@@ -110,8 +110,10 @@ GORR/
 ├── CHANGELOG.md
 ├── VERSION
 ├── listing.yaml
-├── references/               tracker schema, carry-over, MCP collection, plugin ID resolution
-├── scripts/                  tracker.py, bump_version.py
+├── references/               tracker schema, carry-over, MCP collection, plugin ID resolution, scale mode
+├── scripts/                  tracker.py, gorr_phases.py, gorr_scale.py, bump_version.py
+├── tests/stress/             200k+/500k tenant stress test (generator, MCP simulator, plan/recount checks)
+├── GORR_ROI_and_effort_savings.pdf
 └── gorr.skill                packaged skill for Claude Desktop
 ```
 ## License

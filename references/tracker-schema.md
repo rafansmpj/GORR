@@ -5,7 +5,7 @@ building the Tickets tab / import-export buttons in the HTML.
 
 Contents: 1. Tracking unit · 2. Input for the script · 3. Output files · 4. Columns ·
 5. Status vocabulary · 6. Merge & comparison rules · 7. Flags · 8. HTML import/export contract ·
-9. Carry-over (schema 1.1) · 10. Owner from Tenable tags (schema 1.2)
+9. Carry-over (schema 1.1) · 10. Owner from Tenable tags (schema 1.2) · 11. Scope items (schema 1.3, Scale mode)
 
 ---
 
@@ -181,3 +181,68 @@ Outputs added to `gorr_comparison.json`:
 
 1.0 / 1.1 trackers load unchanged: their `owner` values are treated as manual, so on the first 1.2 run any asset
 with an owner tag takes the tag and the old typed owner is preserved in `notes`.
+
+
+---
+
+## 11. Scope items (schema 1.3, Scale mode)
+
+Large tenants are tracked per plugin × owner tag instead of per plugin × asset (`references/scale-mode.md` §7).
+
+| Field | Scope item value |
+|---|---|
+| `asset_id` | `scope:<owner tag value>`; `scope:__untagged__` = assets without an owner tag; `scope:__other__` = owner values outside the top N plus hosts with no owner tag, derived as plugin total − top-N counts (`cycle.other_owner_values`) |
+| `asset_type` | `SCOPE` |
+| `asset_name` | `<owner> — <n> assets` (or `— <n> findings` for a bundle) |
+| `plugin_id` | the real plugin ID; a **bundle** (action with more than `bundle_over` plugins) lists every real ID joined with `;` |
+| `instances_baseline` | open count at the baseline (assets; findings for a bundle) |
+| `instances_open` | open count at the latest recount |
+| `regressed_by` | open count minus baseline when the scope grew (empty otherwise); flag shows "Regressed +N" |
+| `locator` | the Tenable One findings filter that reproduces the asset list |
+| `item_key` | `<plugin_id>:scope:<owner>` |
+
+- **Input.** Baseline `current.json` is written by `gorr_scale.py plan`. Tracking runs pass `scope_counts`
+  (`item_key → open count`) and `scope_counts_estimated` (keys pro-rated within the call budget), written by
+  `gorr_scale.py counts`; `assets_seen` is not used for scope items.
+- **States.** Count 0 → `Fixed (verified)`; count > 0 after a verified fix → `Reopened`; a count that was
+  pro-rated (key in `scope_counts_estimated`) → `Estimated` (never `Fixed`, at least 1 open); otherwise `Open`.
+  Below the baseline it is counted in `COMPARISON.counts.partially_fixed`; above it, in `counts.regressed`.
+  `Estimated` behaves like `Open` for overdue and carry-over, and is counted in `counts.estimated`,
+  `phases[p].estimated` and `owners[o].estimated`. A scope missing from
+  `scope_counts` → `Not re-scanned` with a warning ("scope not re-counted").
+- **Owner.** `asset_tags["scope:<owner>"] = ["<category>:<owner>"]` (empty list for the untagged scope), so the
+  §10 rules derive `owner`, `owner_source` and `owner_tag` as for any asset. `scope:__other__` gets owner
+  "Other owners or untagged (N values)" (or `current.other_owner_label`), `owner_source = "Tenable tag (grouped
+  values)"`, and stays out of the owner-coverage %. Identity IoE rows on Scale runs get their open count from
+  `scope_counts` too (exact count per IoE name) and are shown like scope rows.
+- **Cycle fields.** `cycle.owner_tag_ids` (owner value → tag UUID, used for exact owner filters) and
+  `cycle.migrations` (e.g. the v1.6.0 → grouped-remainder merge).
+- **Keys are unique.** Two findings with the same `plugin_id × asset_id` in different actions or phases stop the
+  tracker with an error (identical duplicates are merged). `gorr_scale.py plan` already keeps each plugin in one
+  action.
+- **Cycle fields.** `cycle.tenant` (from `run.tenant`, for MSSP portfolios) and `cycle.other_owner_values`.
+- **Output.** `gorr_tracker.json` is written compact (no indentation); `gorr_tracker.csv` gains `regressed_by`.
+- **Rollups.** `COMPARISON.phases[p]` adds `instances_baseline`, `instances_open` and `pct_instances_fixed`;
+  `COMPARISON.owners[o].assets` counts the assets a scope stands for (its largest single-plugin footprint).
+- **Carry-over.** `score_delta_at_risk` = `est_score_delta × instances_open ÷ instances_baseline`.
+- Standard (per-asset) items and scope items can live in one tracker; every rule above applies only to rows
+  whose `asset_id` starts with `scope:`.
+
+## 12. Compact embed for the dashboard (`gorr_scale.py embed`, Scale mode)
+
+`gorr_embed.json` (`format = "gorr-embed/1"`) holds `cycle`, `runs`, `ticket_statuses`, `comparison` (counts,
+phases, owners, carry-over, owner coverage, first 30 warnings), `items_total`, `rows_truncated` and the items
+as columns: `cols` (only columns with a value somewhere), `rows` (one array per item), and `lookups` (repeated
+strings such as `plugin_name`, `owner`, `locator`, `tenable_state` stored once; the row holds the index).
+Booleans are 1/0. Above `--max-rows` (default 4,000) only Phase 1–2, carry-over and Crown Jewel rows are kept.
+
+Decode it in the dashboard before rendering:
+
+```js
+const E = /* gorr_embed.json */;
+const ITEMS = E.rows.map(r => Object.fromEntries(E.cols.map((c, i) =>
+  [c, (E.lookups[c] && r[i] !== "") ? E.lookups[c][r[i]] : r[i]])));
+ITEMS.forEach(it => { it.crown_jewel = !!it.crown_jewel; it.carryover = !!it.carryover; });
+const TRACKER = {schema: E.schema, cycle: E.cycle, runs: E.runs, ticket_statuses: E.ticket_statuses, items: ITEMS};
+const COMPARISON = E.comparison;   // rollups cover all E.items_total items, even when rows were left out
+```

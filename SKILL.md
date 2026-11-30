@@ -1,8 +1,8 @@
 ---
 name: "gorr"
 metadata:
-  version: "1.2.1"
-description: "GORR (Game Over Risk Reduction) — 30-day plan to cut the Tenable One Exposure Score in N cumulative phases (2–6, default 4: 10-20-30-40%) of Quick Wins ranked by score drop per effort, with Crown Jewel/chokepoint bonuses, keyed on real plugin IDs. Targets the official score from an Exposure View JSON (uploaded or freshly pulled) and models each module's pull on Global, Identity Exposure IoEs included. Outputs an HTML dashboard (EN/PT) with gauge, phase cards, peer benchmark, board summary, per-asset, per-plugin, per-owner and carry-over views, plus a CSV/JSON ticket tracker (owner from Tenable tag) re-imported on later runs to verify fixes and flag overdue items with a recovery plan. Read-only. ALWAYS use when the user asks for GORR, quick wins, a phased or 30-day risk reduction plan, a remediation roadmap, how to reduce their Exposure Score, which vulnerabilities to close first, owner or ticket tracking, a follow-up, missed or overdue items, or uploads a gorr_tracker or gorr_exposure_view file."
+  version: "1.6.2"
+description: "GORR (Game Over Risk Reduction) — 30-day plan to cut the Tenable One Exposure Score in N cumulative phases (2–6, default 4: 10-20-30-40%) of Quick Wins ranked by score drop per effort, with Crown Jewel/chokepoint bonuses, on real plugin IDs. Targets the official Exposure View score (fetched, then the run continues); models each module's pull on Global. Asks all questions up front. HTML dashboard (EN/PT): gauge, 30-day timeline/Gantt, Module→Global filter, phase cards, benchmark, board summary, per-asset/plugin/owner and carry-over views, plus a CSV/JSON ticket tracker (owner from Tenable tag) re-imported to verify fixes and flag overdue work. Scale mode: 300k+ assets/MSSP via MCP. Read-only. ALWAYS use when the user asks for GORR, quick wins, a phased or 30-day risk reduction plan, a remediation roadmap, how to reduce their Exposure Score, which vulnerabilities to close first, owner or ticket tracking, a follow-up, missed or overdue items, or uploads a gorr_tracker or gorr_exposure_view file."
 ---
 
 # Skill: GORR (Game Over Risk Reduction) — Tenable Quick Wins 30-Day Remediation Cycle
@@ -25,38 +25,150 @@ honored for assets that have no owner tag. Details in "Owner from Tenable tags" 
 
 ---
 
-## Start of every run — ask two questions first
+## Start of every run — all questions first, before any data collection
 
-Every execution (baseline or tracking) starts by checking `/mnt/user-data/uploads/` and then asking the user
-**two questions in one AskUserQuestion call**, before any data collection. Skip a question only when the
-user's message already answers it (e.g. "run GORR with 5 phases, here is the JSON"). In an unattended run
-(scheduled, nobody to answer), don't ask: use the newest uploaded score file if there is one, otherwise the
-computed score, keep the cycle's phase count (4 on a baseline), and say at the top of the reply what was assumed.
+Every execution asks **everything the run will need from the user at the very start**, before any data
+collection, and then runs to the end without stopping for more input. A GORR run is long (dozens of MCP
+calls, scoring, dashboard, tracker), and the user usually steps away once it starts; a question that pops up
+halfway — "which tag is the owner?", "which card are you targeting?" — stalls the whole run until they come
+back. So the questions that used to surface mid-run are asked here, up front, together with whether this is a
+first run.
 
-**Q1 — Risk Score file (Exposure View JSON).** Say which file is present, if any: the newest
-`gorr_exposure_view_YYYYMMDD_HHMMSS.json` (or `gorr_exposure_view.json` / `exposure_view_*.json`), with its
-`pulled_at`, flagged as stale if older than 2 days. Options:
+### Step 0 — silent pre-checks (read-only, a few seconds, no data collection yet)
+
+Do these before asking, so every question can show what was detected and offer real options:
+1. List `/mnt/user-data/uploads/`: tracker (`gorr_tracker.json` / `.csv`, legacy `gore_tracker.*`, or a CSV
+   with `item_key` / `plugin_id` + `asset_id` + ticket columns) and Exposure View file
+   (`gorr_exposure_view_YYYYMMDD_HHMMSS.json`, newest wins; `gorr_exposure_view.json`, `exposure_view_*.json`).
+2. If a tracker is present, read from it: `cycle.cycle_start`, `cycle.phase_count` (or
+   `len(cycle.phase_due_dates)`), the phase due dates, `cycle.next_run_date`, `cycle.run_size`, and the previous
+   answers in `cycle.run_settings` (`language`, `owner_tag_category`, `crown_jewel_tag`, `target_scope`). Older
+   trackers have no `run_settings`: then there is no previous answer to recommend, which is fine.
+3. Call `tagging_list_tag_categories_and_values` once, so the owner and Crown Jewel questions list the
+   tenant's real categories instead of generic placeholders.
+
+### The questions — two AskUserQuestion calls, back to back
+
+AskUserQuestion takes at most 4 questions per call, so send **Round 1**, and as soon as it is answered send
+**Round 2** — no data collection between them. Put the detected or recommended answer first in every
+question, marked "(recommended)", so a user who agrees can just confirm. Skip a question only when the user's
+message already answers it (e.g. "follow-up of GORR, 5 phases, in Portuguese, here is the tracker"); if every
+question in a round is answered that way, skip the round.
+
+**Round 1 — what kind of run** (Q0, Q1, Q3)
+
+**Q0 — First run or follow-up?** Say what Step 0 found (e.g. "I found `gorr_tracker.json` — cycle started
+27 Oct, 4 phases, next run due 26 Nov" or "No tracker uploaded"). Options:
+- **First run (baseline)** — new 30-day cycle, empty tracker for the team. Recommended when no tracker is uploaded.
+- **Follow-up of the current cycle** — verify fixes, merge tickets, flag carry-over. Recommended when a tracker
+  is uploaded and today is before `next_run_date`.
+- **Follow-up + start the next cycle** — close the current cycle and plan the next one. Recommended when a
+  tracker is uploaded and today is on or after `next_run_date`.
+If the user picks a follow-up and no tracker is uploaded, ask them to upload it (JSON preferred — it keeps the
+full score history; CSV works too) and wait; never fall back to a baseline run silently. If they pick a first
+run while a tracker is uploaded, start a new cycle and ignore the tracker (say so in the reply).
+
+**Q1 — Risk Score file (Exposure View JSON).** Say which file is present, if any, with its `pulled_at`,
+flagged as stale if older than 2 days. Options:
 - **Use the uploaded file** (only when one is present) → S0 source ladder step 1.
-- **I'll upload a file** → stop and wait for the upload; don't collect data until it arrives.
-- **Generate a new file** → a fresh pull: run Appendix A on the user's computer if `device_bash` and a
-  connected folder are available (S0 step 2), otherwise deliver Appendix A as `gorr_exposure_view_pull.py`
-  and wait for the new timestamped file (S0 step 3).
+- **I'll upload a file** → wait for the upload; don't collect data until it arrives.
+- **Generate a new file** → a fresh pull. The run **waits for that file, loads it and carries on by itself**:
+  once the script has run, the user never uploads anything or answers the questions again. Do it right after
+  Round 2, in this order:
+  0. **Save the run state.** Write `gorr_work/state.json` with every Round 1 and Round 2 answer plus
+     `pull_requested_at` (now, ISO 8601 with timezone). It is what lets the run resume after the pull without
+     asking anything again, even when the pull happens in a later turn.
+  1. **Always download the script.** Write Appendix A verbatim to
+     `/mnt/user-data/outputs/gorr_exposure_view_pull.py` and send it with `SendUserFile` (display `attach`), so the
+     user gets a download card in every case. When a folder on their computer is connected (step 2), also write
+     the script there with `device_commit_files` if it is missing or differs from Appendix A; never touch
+     `tenable_keys.txt`.
+  2. If `mcp__remote-devices__*` tools exist (loaded or deferred) but no folder is connected, call
+     `device_request_folder_access` once for a folder to run the collector in (e.g. the user's Documents or
+     Downloads, or a folder that already holds `tenable_keys.txt`), with a one-line reason. Don't conclude
+     "no computer available" without trying this.
+  3. **Run it yourself when you can.** With a folder and a working `device_bash`: run the script there with
+     `--all`, then go straight to step 5 in the same turn. Missing keys → tell the user to create
+     `tenable_keys.txt` in that folder (never in chat), and wait as in step 4.
+  4. **Otherwise the user runs it, and you resume.** This covers no device tools, access declined, a network or
+     proxy refusal, and `device_bash` itself unavailable (e.g. "hypervisor is not running"). Give the two exact
+     lines to run in the folder: on Windows `cd "<folder>"` then `python gorr_exposure_view_pull.py --all`; on
+     macOS/Linux `python3 …`. Say: "reply **done** when it prints `card(s) ->`". Then stop. On the user's next
+     message, whatever it says ("done", "ok", "pronto", a typed score, or the file itself), resume from
+     `gorr_work/state.json` without asking the questions again, and go to step 5.
+  5. **Load the new file and continue.** Find the newest `gorr_exposure_view_*.json` whose timestamp (from the
+     file name, else its modification time) is at or after `pull_requested_at`: in the connected folder
+     (`device_list_dir`, then `device_stage_files`) or in `/mnt/user-data/uploads/` when the user uploaded it.
+     Check that it parses, has at least one card, has the card the Q6 target needs (the Global card for Global)
+     with a score, and has `pulled_at`. Print one line, e.g. "Loaded `gorr_exposure_view_20261130_154512.json` ·
+     pulled 15:45 · Global 255 (B) · 7 cards", parse it as S0 describes, and continue with the rest of the run
+     (run size, collection, plan, tracker, dashboard) **in the same turn**.
+     - No new file yet → name the newest file you do see and its time, and wait again; the next message repeats
+       step 5.
+     - A file older than `pull_requested_at` (an earlier pull, even from today) is never used silently in place
+       of the new pull: name it, and use it only if the user says so.
+     - A file that fails the checks → say what is wrong (e.g. no Global card) and wait.
+     - A typed score instead of the file → S0 step 4, then continue.
+     Do not continue with the computed score unless the user says to continue without the file.
 - **Continue without it** → computed score (S1); a typed Exposure View value also lands here (S0 step 4).
 
-**Q2 — Number of phases.**
-- *Baseline run (no tracker):* "How many phases should the 30-day plan have?" Options: 3 (−30%),
+**Q3 — Dashboard language.** Options: **English** / **Português (BR)** — technical terms (VPR, findings,
+attack path, Exposure Score) stay in English either way. Recommend the previous run's language on a
+follow-up, otherwise the language of the user's message.
+
+**Round 2 — plan, scope and ownership** (Q2, Q4, Q5, Q6)
+
+**Q2 — Number of phases** (asked in Round 2 because the options depend on the Q0 answer).
+- *First run:* "How many phases should the 30-day plan have?" Options: 3 (−30%),
   **4 (−40%, recommended)**, 5 (−50%), 6 (−60%). The default is 10% per phase. Free text such as
   "5 phases to 40%" sets a total instead (8 / 16 / 24 / 32 / 40%). Allowed range: 2–6 phases.
-- *Tracking run:* read the phase count from the tracker (`cycle.phase_count`; older trackers without it have
-  `len(cycle.phase_due_dates)` = 4) and show the current plan in the question — e.g. "This cycle uses
-  **4 phases** (F1 −10% due 26 Nov · F2 −20% due 3 Dec · F3 −30% due 10 Dec · F4 −40% due 19 Dec). Keep it?"
-  Options: **Keep N phases (recommended)** plus two or three other counts. If the user changes it, re-phase
-  the open cycle (section 3, "Changing the phase count mid-cycle") before running the tracker.
-- *Tracking run + new cycle:* the closing cycle keeps its count; ask Q2 for the next cycle as on a baseline,
-  with the previous count as the recommended option.
+- *Follow-up:* show the current plan — e.g. "This cycle uses **4 phases** (F1 −10% due 26 Nov · F2 −20% due
+  3 Dec · F3 −30% due 10 Dec · F4 −40% due 19 Dec). Keep it?" Options: **Keep N phases (recommended)** plus
+  two or three other counts. If the user changes it, re-phase the open cycle (section 3, "Changing the phase
+  count mid-cycle") before running the tracker.
+- *Follow-up + next cycle:* the closing cycle keeps its count; ask for the next cycle as on a first run, with
+  the previous count as the recommended option.
 
-Record the answers in `current.json` → `run.phase_count`, `run.phase_targets_pct` and
-`run.score_source_choice`, and state them in the reply, in the dashboard (Section A2) and in Section G.
+**Q4 — Owner tag category** (who is accountable for each asset; see "Owner from Tenable tags").
+- *Follow-up with a previous `owner_tag_category` in `cycle.run_settings`:* **Keep "<category>" (recommended)**
+  plus the other owner-like categories.
+- *Otherwise:* list the categories whose name means owner/accountability (Owner, Dono, Responsável, Team/Time,
+  Squad, Department/Departamento, Business Unit/BU, Área, Diretoria, Gerência…), each with two or three sample
+  values; recommend the single match if there is exactly one. Add **Every tag is an owner (`*`)** only as a
+  last option. Never offer technical categories (Operating System, Software, ASM, scan dates). If no category
+  fits, say so and offer **No owner tag — leave assets Untagged / use the tracker's manual owners**.
+
+**Q5 — Crown Jewels.** Which tag marks business-critical assets? Offer the categories or values that look like
+it (Crown Jewel, Critical, Tier 0, Joias da Coroa, Business Critical…) and **No Crown Jewel tag — use ACR ≥ 9 as
+the proxy (×1.30)**. On a follow-up, recommend the previous `crown_jewel_tag`.
+
+**Q6 — Which score to reduce.** Options: **Global Exposure Score (recommended)**, a module card (VM / Cloud /
+Identity / Web App / OT — list only modules with data), or a tag-filtered scope (e.g. one BU). This settles the
+target card up front, so a calibration gap later (|k − 1| > 0.15) is reported, not asked. On a follow-up,
+recommend the previous `target_scope` — changing it mid-cycle breaks the comparison, so say so in the option.
+
+### After the answers
+
+Record every answer in `current.json` → `run.run_type`, `run.score_source_choice`, `run.phase_count`,
+`run.phase_targets_pct`, `run.language`, `run.crown_jewel_tag`, `run.target_scope`, and the top-level
+`owner_tag_category` that `scripts/tracker.py` reads. After `tracker.py` writes `gorr_tracker.json`, add
+`cycle.run_settings = {language, owner_tag_category, crown_jewel_tag, target_scope}` to that JSON (a short
+Python edit), so the next follow-up can offer these answers as the recommended options. Open the reply with a
+one-line **Run settings** summary of these answers, and show them in the dashboard (Section A2) and in Section G.
+
+**No more questions after this point.** The rest of the skill uses these answers wherever it used to ask. If
+something found later contradicts an answer — the chosen owner category has no values on most planned assets,
+the calibration gap suggests a different card, the chosen Crown Jewel tag is on no asset — keep going with the
+user's answer, flag it prominently in the reply and in Section G, and say what to change on a rerun. The only
+pauses are the ones the user chose: waiting for an uploaded tracker (Q0) or score file (Q1 — both "I'll upload a
+file" and "Generate a new file"), plus the one-time folder-access prompt that "Generate a new file" may need.
+
+**Unattended runs** (scheduled, nobody to answer): don't ask. Use the detected run type (follow-up when a
+tracker is present, + next cycle when past `next_run_date`), the newest uploaded score file or else the computed
+score, the cycle's phase count (4 on a first run), the previous run's or the request's language, the previous
+owner category or else the single owner-like match (otherwise Untagged), the previous Crown Jewel tag or else a
+single obvious match (otherwise the ACR proxy), and Global (or the previous scope). List every assumption in the
+Run settings line at the top of the reply.
 
 ---
 
@@ -71,8 +183,8 @@ Look at the conversation and `/mnt/user-data/uploads/` before collecting any dat
 | Tracking run after any phase due date | **+ Carry-over check** | Items of past-due phases that are not fixed in Tenable **or** whose ticket is not closed are flagged, their score impact on every phase target is computed and a recovery plan is proposed (see references/carryover.md) |
 | Tracking run on or after the cycle's `next_run_date` | **Tracking run + new cycle** | Render the comparison for the closing cycle, then plan the next cycle (phase count from Q2) with carried-over items (see references/tracker-schema.md §6) |
 
-If the user mentions a previous run or tracking but no file is attached, ask them to upload the tracker
-(JSON preferred — it keeps the full score history; CSV works too) rather than silently doing a baseline run.
+The mode comes from the Q0 answer (start of run), checked against what is uploaded: a follow-up without a
+tracker waits for the upload rather than silently doing a baseline run.
 
 **Every mode also checks for the official Exposure Score** (Scoring model S0), driven by the Q1 answer: look
 for an uploaded `gorr_exposure_view_YYYYMMDD_HHMMSS.json` (newest timestamp wins; `gorr_exposure_view.json` and
@@ -84,6 +196,30 @@ before a tracking run or before building the Tickets tab** — it defines the in
 vocabulary, merge rules and the HTML import/export contract. **On tracking runs also read
 `references/carryover.md`** — it defines the carry-over classification, the impact-on-target model, the
 recovery plan fields and the Carry-over tab.
+
+---
+
+## Run size — Standard or Scale (decide right after the start-of-run questions)
+
+The Standard path below lists every prioritized finding (plugin × asset), resolves every asset and tracks
+one row per pair. That works up to a few thousand instances. On large tenants it times out, floods the
+conversation and produces a tracker nobody can open, so check the size first with three `limit=1` counts
+(send them together): licensed assets with AES (`tenable_one_search_assets`), and active findings with
+`vpr_min="9.0"` and `vpr_min="7.0"` (`tenable_one_search_findings`).
+
+| Signal | Path |
+|---|---|
+| ≤ 20,000 assets **and** ≤ 3,000 active VPR ≥ 9 findings | **Standard** — everything below as written |
+| Larger, or the user says the environment is large, or an MSSP / several tenants, or a previous run timed out or ran out of room | **Scale** — read `references/scale-mode.md` before collecting anything |
+| Tracking run on a tracker whose items have `asset_type = SCOPE` (or `cycle.run_size = "scale"`) | **Scale**, whatever the size today, so the cycle is tracked the way it was planned |
+
+Scale mode keeps the scoring model (S0–S3), phases, owners, carry-over and dashboard, and changes only how
+data is gathered and tracked: exact counts per plugin and owner tag instead of finding lists, a sample of ~25
+assets per action for the AES evidence (extrapolated with a 95% interval), and tracker rows per plugin ×
+owner tag ("scope items") verified by re-counting. It uses the MCP only — no API keys and nothing to run on
+the customer's computer; the arithmetic runs in the workspace with `scripts/gorr_scale.py`. State the path
+and the three counts in the reply and in Section G. When unsure, choose Scale: it degrades gracefully on a
+small tenant, while Standard fails badly on a large one.
 
 ---
 
@@ -149,15 +285,20 @@ Tenable One **Exposure View API** (beta), called outside the MCP:
 1. **Uploaded file.** `gorr_exposure_view_YYYYMMDD_HHMMSS.json` (Appendix A output; several uploads → the
    newest timestamp), `gorr_exposure_view.json` or a raw `exposure_view_*.json` in `/mnt/user-data/uploads/` →
    parse it (below). Name the file and its `pulled_at` in Section G.
-2. **User's computer.** If a working `mcp__remote-devices__device_bash` tool is present, write Appendix A to a
+2. **User's computer.** If `mcp__remote-devices__*` tools are present and no folder is connected, first ask for
+   one with `device_request_folder_access` (Q1 "Generate a new file" path). If a working
+   `mcp__remote-devices__device_bash` tool is present, write Appendix A to a
    connected folder and run it there. It reads keys from `TIO_ACCESS_KEY`/`TIO_SECRET_KEY` or a local
    `tenable_keys.txt`; if neither exists, tell the user to create the keys file themselves (never type keys
-   into the chat). The collector writes `gorr_exposure_view_<timestamp>.json` next to itself; stage that file
-   back to the workspace.
-3. **Hand over the collector.** Otherwise save Appendix A as `gorr_exposure_view_pull.py`, deliver it, and tell
-   the user: "run it with `--all`, then upload the `gorr_exposure_view_<timestamp>.json` it writes next to the
-   script — or just tell me the score Exposure View shows".
-   Continue the run with the computed score meanwhile and say the official value is pending.
+   into the chat). The collector writes `gorr_exposure_view_<timestamp>.json` next to itself; stage that file,
+   load it and continue the run (Q1 step 5).
+3. **Hand over the collector.** Otherwise save Appendix A as `gorr_exposure_view_pull.py`, deliver it with
+   `SendUserFile` as a downloadable file (never only as a code block in the reply), and tell
+   the user: "run it with `--all`, then reply done (or upload the `gorr_exposure_view_<timestamp>.json` it
+   writes next to the script) — or just tell me the score Exposure View shows".
+   If the user chose **Generate a new file** (or **I'll upload a file**), stop here and wait; when they reply,
+   load the file and continue the run without asking again (Q1 steps 4–5) — do not plan on the computed score. Only when the user chose **Continue without it**, or in an
+   unattended run, continue with the computed score and say the official value is pending.
 4. **Typed value.** A score the user types is `CES_reported` with `source = Exposure View (typed)`.
 5. **None.** Computed score only (S1), labelled as computed.
 The workspace shell usually cannot reach cloud.tenable.com — do not try to call the API from there.
@@ -297,7 +438,8 @@ Store the group profile, floors, the de-privileged share and the IoE totals in
     not a different scoring method.
 - **Calibration.** With `CES_reported`, keep whichever variant is closer and set `k = CES_reported ÷ CES_est`.
   Apply k to every modeled delta. If |k − 1| > 0.15, the scope probably differs (exposure class, card filter,
-  stale assets): say so and ask which card the user is targeting. Without `CES_reported`, use the variant that
+  stale assets): keep the Q6 target, and say so prominently in the reply and Section G, naming the card the
+  gap points to (no mid-run question — see "Start of every run"). Without `CES_reported`, use the variant that
   includes AES-0 assets, set k = 1 and say the score is computed.
 - **Label.** Use "Exposure Score (Exposure View)" or "Exposure Score (computed from N assets' AES)". This
   replaces the old top-25-AES proxy listed in `references/mcp-collection.md`. A mean over the 25 worst assets
@@ -342,6 +484,10 @@ plugins wherever possible. List the weights in Section G as defaults.
 ## Execution Flow
 
 ### 1. Collect data from Tenable MCP
+
+*Scale path:* skip the list-based collection in this section and follow `references/scale-mode.md`
+§2–§6 (discover → count → sample → `gorr_scale.py plan`). The owner, Crown Jewel and plugin-ID rules below
+still apply; they are just fed by counts and samples.
 
 ```
 EXPOSURE SCORE BASELINE (Scoring models S0 + S1)
@@ -413,13 +559,12 @@ BENCHMARK
 
 #### Owner from Tenable tags (every run)
 
-1. **Pick the owner tag category once per tenant.** Call `tagging_list_tag_categories_and_values`. If the user
-   named the category (e.g. "use the tag Owner", "o dono é a tag Diretoria"), use it. Otherwise look for a category
-   whose name means owner/accountability — Owner, Dono, Responsável, Team/Time, Squad, Department/Departamento,
-   Business Unit/BU, Área, Diretoria, Gerência, 事業部. If exactly one matches, use it and **say which one in the
-   reply**; if several match or none does, **ask the user which category holds the owner** (list the categories
-   with a few values each) before building the tracker. `"*"` = every tag on the asset counts as owner — only when
-   the user asks for that. Technical categories (Operating System, Software, ASM, scan dates) are never owners.
+1. **The owner tag category is the Q4 answer** from the start-of-run questions (the tag list was already
+   pulled in Step 0). Use it as given and **say which one in the reply**; don't ask again here. `"*"` = every tag
+   on the asset counts as owner — only when the user chose that. Technical categories (Operating System,
+   Software, ASM, scan dates) are never owners. If the chosen category turns out to be missing on most planned
+   assets, keep it, list the untagged share in the reply and Section G, and suggest a better category for the
+   next run.
 2. **Collect each asset's tags** in the asset-resolution step (Tenable One inventory search / workbench asset
    info — see `references/mcp-collection.md`), for every asset in the plan and, on tracking runs, every asset in the
    uploaded tracker (including ones whose finding is gone, so ownership stays current).
@@ -510,7 +655,7 @@ for finding in all_findings:
 - *Estimated Δ without Lumin data* → Scoring model S2–S3. The asset's own weakness counts are the
   denominator, so findings the plan did not retrieve still hold the asset's AES up and the plan cannot
   over-claim.
-- *No Crown Jewel tags* → ×1.30 for ACR ≥ 9 as the critical-asset proxy.
+- *No Crown Jewel tags* (Q5 answer) → ×1.30 for ACR ≥ 9 as the critical-asset proxy.
 - *No chokepoint data* → no chokepoint bonus; show "—".
 
 **Priority override — active compromise:** a backdoor/implant detection (e.g. DOUBLEPULSAR) or any
@@ -593,32 +738,41 @@ Fitting the work into 30 days:
 
 ### 4. Build the tracker (every run)
 
+*Scale path:* `current.json` comes from `gorr_scale.py plan` (baseline) or `gorr_scale.py counts` after the
+drill-down recount (tracking run) — `references/scale-mode.md` §7. The wrapper and tracker commands below
+are the same, with `--quiet` added after `--out-dir` (one-line summary; read details from
+`gorr_comparison.json` with a short script instead of printing it); scope items are described in
+`references/tracker-schema.md` §11.
+
 Write `current.json` from the collected data (format in references/tracker-schema.md §2). `scripts/tracker.py`
-is built for 4 phases, so **always run it through the phase wrapper**: write Appendix B verbatim to the working
-directory as `gorr_phases.py` (it loads tracker.py unchanged and swaps in the chosen phase plan), then:
+is built for 4 phases, so **always run it through the phase wrapper** `scripts/gorr_phases.py` (Appendix B; it
+loads tracker.py unchanged and swaps in the chosen phase plan), then:
 
 ```bash
 T=/mnt/skills/plugins/gorr/scripts/tracker.py      # use the skill's actual install path
 # Baseline run (N phases from Q2; add --total 40 when the user gave a total instead of 10% per phase)
-python3 gorr_phases.py run --tracker $T --phases N -- --current current.json --out-dir /mnt/user-data/outputs
+python3 $SKILL_DIR/scripts/gorr_phases.py run --tracker $T --phases N -- --current current.json --out-dir /mnt/user-data/outputs
 # Tracking run, same phase count (the wrapper reads the plan stored in the tracker)
-python3 gorr_phases.py run --tracker $T -- --current current.json \
+python3 $SKILL_DIR/scripts/gorr_phases.py run --tracker $T -- --current current.json \
         --previous /mnt/user-data/uploads/<uploaded tracker> --out-dir /mnt/user-data/outputs
 # Tracking run with a new phase count: re-phase first, then track against the re-phased file
-python3 gorr_phases.py rephase --previous /mnt/user-data/uploads/<uploaded tracker> --phases N \
+python3 $SKILL_DIR/scripts/gorr_phases.py rephase --previous /mnt/user-data/uploads/<uploaded tracker> --phases N \
         --run-date YYYY-MM-DD --out prev_rephased.json
-python3 gorr_phases.py run --tracker $T -- --current current.json --previous prev_rephased.json \
+python3 $SKILL_DIR/scripts/gorr_phases.py run --tracker $T -- --current current.json --previous prev_rephased.json \
         --out-dir /mnt/user-data/outputs
 ```
 
 On a baseline, give every phased finding a `phase` between 1 and N. The wrapper stops with an error if the
 tracker and `--phases` disagree (re-phase first) and if tracker.py's phase constants ever change shape. It
 stamps `cycle.phase_count`, `cycle.phase_plan` and `cycle.phase_history` into `gorr_tracker.json`, so the next
-run knows the plan. Trackers from before this change load as 4 phases. The script prints a summary with the cycle dates,
-counts, carry-over summary, per-phase impact and warnings; it writes `gorr_tracker.json`, `gorr_tracker.csv` and
+run knows the plan. Trackers from before this change load as 4 phases. The script prints a compact summary
+(about 3 KB on any tenant size; `--quiet` prints one line under 1 KB) with the cycle dates, counts, carry-over
+summary, per-phase impact, the top 10 owners and the first 10 warnings; it writes `gorr_tracker.json`, `gorr_tracker.csv` and
 `gorr_comparison.json` (with `COMPARISON.carryover`).
 Surface any `warnings` (e.g. unrecognized status values, untagged or multi-owner assets, auto-detected owner
-category) to the user. Pass `owner_tag_category` and `asset_tags` so the script fills `owner` from Tenable tags;
+category) to the user; the full list is in `gorr_comparison.json`. The tracker stops with an error when two
+findings share a `plugin_id × asset_id` key but belong to different actions or phases — assign the plugin to one
+action and rerun instead of letting one row replace the other. Pass `owner_tag_category` and `asset_tags` so the script fills `owner` from Tenable tags;
 pre-fill `suggested_owner_team` from the table in Section 7 as a hint only. `assignee`, `ticket_id` and
 `ticket_status` are for the user (and `owner` only on untagged assets).
 Fill `plugin_source`, `action_id` and `action_name` on every finding in `current.json`, and on baseline runs
@@ -635,6 +789,12 @@ Generate a **standalone HTML file** (inline CSS + vanilla JS — never React/JSX
 `/mnt/user-data/outputs/gorr_quick_wins_<YYYYMMDD>.html`, and deliver it together with `gorr_tracker.csv`
 and `gorr_tracker.json` via `present_files`. Embed the full tracker as `const TRACKER = {...}` and the
 comparison as `const COMPARISON = {...}`; every view below renders from those objects.
+**Scale mode:** embed the compact file from `gorr_scale.py embed` instead (columnar rows, lookups, sampled
+assets cut to 300, Phases 1–2 / carry-over / Crown Jewel rows only above 4,000 items) and rebuild `TRACKER`
+and `COMPARISON` from it with the decoder in `references/tracker-schema.md` §12; it keeps the HTML under ~3 MB.
+Scope rows can be in state **Estimated** (open count pro-rated within the call budget — never shown as fixed)
+and carry `regressed_by` when the open count is above the baseline: show both (grey "Estimated" badge,
+orange "Regressed +N" flag) and count them in Section G.
 
 Mandatory palette:
 - **Background**: `#44494B` — page and cards (cards: `rgba(255,255,255,0.06)` over it). Never use dark
@@ -733,15 +893,101 @@ filters the Tickets tab to `owner_source ∈ {Untagged, Manual (no owner tag)}`.
     the planned FN Global score and which module removed how much — the "where Global comes from" view.
   - Mini sparkline per row from the module's `ces_trend`; the tenant target line (`target_score`) on the
     Global row.
-  - Clicking a row filters the phase tabs to assets of that exposure class.
+  - **Module selector — every row is clickable** (see "Module filter" right below). The table starts with a
+    **"Global — all modules"** row (the `ALL` score, selected by default), then one row per module.
 
-#### Section C — Remediation Phases (clickable cards)
+- **Module filter (Module → Global drill-down, mandatory whenever the panel renders).** Clicking a module row
+  shows only that module's vulnerabilities/findings everywhere findings are listed; clicking the Global row
+  (or the ✕ on the active chip) returns to the global view with every finding.
+  - **Data.** Embed `const ASSET_CLASSES = {"<asset_id>": ["VM","IDENTITY",…], …}` built from the S0b step 4
+    lookup (the same `exposure_classes` used for the module projection) for every asset in `TRACKER.items`,
+    the backlog and carry-over. Item → module(s) = its asset's classes. Do not add a column to the tracker
+    (schema unchanged); the map lives only in the HTML. Assets the lookup did not return go to an
+    **"Unclassified"** bucket, shown as its own selectable row (muted) only when it has items.
+  - **Selector state.** One global `let MODULE = "ALL"`; the selected row gets a `#E7FF00` left border and
+    `rgba(231,255,0,.08)` background, the others a hover state and `cursor:pointer` (rows are buttons:
+    `role="button"`, `tabindex="0"`, Enter/Space selects). Each row shows a small count badge "N findings ·
+    M assets" for the plan items of that module, so empty modules are visible before clicking.
+  - **Active chip.** A sticky chip at the top of Section C and of every phase tab: "Module: Identity ✕"
+    (or "Module: Global — all findings"). The selection is also mirrored as a **Module** dropdown in the shared
+    filter bar of the phase tabs (options: Global — all modules, each module, Unclassified), so the user can
+    switch without scrolling back to the gauge. Both controls stay in sync.
+  - **What the filter applies to:** Tabs 1–4 of every phase (plugins, assets, tickets, carry-over), the
+    "All phases + Backlog" tickets view, the Backlog strip, the 30-day timeline counts and action bars (C3), the phase-card counts (Quick Wins · assets ·
+    Tickets · Owners lines recompute for the module), the A2 tracking tiles and owner mini-table (caption
+    "filtered to <module>"), and every CSV export (file name gets `_<module>` suffix; the tracker JSON/CSV
+    downloads always export the full tracker, unfiltered). Tab 1 Asset counts and Score Δ recompute from the
+    filtered items only.
+  - **What it does not change:** the gauge, the Global score, phase targets, Section D chart and Section E
+    benchmark stay Global — they are scores, not finding lists. Instead, the phase cards show the selected
+    module's projected score line (`VM 326 → 290`) highlighted and the others dimmed.
+  - **Scale mode** (no per-asset item list): build the map from the sampled assets and, per action, from one
+    count call per module with the `product` filter (TENABLE:VM / :CLOUD / :WAS / :OT / :IE — findings cannot
+    be filtered by `exposure_classes`), only for actions whose sampled assets span more than one module
+    (exact counts, batch them). The filter then shows the
+    actions and owner-level rows of that module with its exact count, and the sampled assets as evidence.
+  - **Multi-class assets** appear under every module they belong to, with a muted "also in Identity" badge;
+    the Global view counts them once.
+  - **Empty module** (row selected, no plan items): show "No plan findings in <module> this cycle — max Global
+    drop from this module is <max_c> pts" and the "collect that module's findings" offer from S0b step 7.
+  - Selection combines (AND) with every other filter (owner, asset type, Crown Jewels, flags) and persists
+    across phase cards and tabs; store it in the URL hash (`#module=IDENTITY`) so a shared link reopens the
+    same view. Default on load is Global.
 
-N horizontal cards, one per phase (a grid of N columns; wrap to two rows above 4):
+#### Section C — Remediation phases — 30-day cycle (timeline + clickable cards)
+
+The section heading is always **"Remediation phases — 30-day cycle"** (PT: "Fases de remediação — ciclo de 30
+dias"), never a bare "Remediation phases": the 30-day window is the contract with the customer and the reader
+must see it before any card. It always renders, in this order, inside one card under the active module chip:
+
+**C1 — Cycle line (one row).**
+`D0 27 Nov 2026 → D30 27 Dec 2026 · 5 phases · target −50% · plan reaches −28.9% · Today: D3 — Phase 1 open (3 days left)`
+The "plan reaches" figure is `#71FFC6` when it meets the final target, `#FF8837` when it falls short. "Today" uses
+the run date on a baseline and the real current date (client-side) afterwards; past D30 it reads
+"Cycle closed X days ago — run the follow-up" in `#FF4B4B`.
+
+**C2 — Pacing note (one muted line, mandatory).** Say how targets were set: "Pacing: achievable — the collected
+findings reach −X%, so each card keeps its −10…−N0% target and shows what is really achieved" or "Pacing:
+standard — every target is reachable". Add "an action never advances more than one phase".
+
+**C3 — 30-day timeline (mandatory).** A full-width horizontal ribbon, inline SVG or flex HTML, no library:
+- **Day axis** D0…D30, a tick every day, labels at D0 and each phase due day (`D6`, `D12`…) with the short date
+  under it (`03 Dec`). Weekend days are faintly shaded so teams see how many working days a window really has.
+- **Phase lane.** One segment per phase spanning its window `(due_{i-1}, due_i]` (Phase 1 starts at D0), filled
+  with the phase color at 25% opacity, solid 3px top border in the phase color. Inside: `F1 · −10%` on the first
+  line, `580 → 522 · 4 actions` on the second (drop the second line when the segment is narrower than ~90px and
+  move it to the tooltip). A diamond milestone at each due day, labeled with the cumulative target score.
+- **Action lane (Gantt), under the phase lane.** One thin bar per remediation action in plan order, from its
+  phase start to its phase due day, in the phase color; the row label on the left is `action_id · short name`,
+  and the Score Δ + scope (`−14.6 · 2,554 findings`) sit inside the bar, right-aligned in dark text `#2b2f31`.
+  Actions tagged **Extended effort** draw their bar from the phase start to D30 with a dashed tail after their due
+  day; the compromise/pinned action gets a red left cap. Show the top 12 by Score Δ, then "Show all N actions".
+  On Scale mode the scope is the exact instance count (`2,554 findings`); on Standard, `34 assets`.
+- **Today marker.** A white vertical line across both lanes with a "Today · D3" flag. Segments fully in the past
+  turn to 60% opacity.
+- **Progress overlay (tracking runs).** Each phase segment fills left→right with `#71FFC6` to its % fixed
+  (verified) from `COMPARISON.phases`; a past-due segment below 100% gets a red strip and "⚠ N missed".
+  Action bars get the same fill from their items. Baseline runs show the overlay empty with the caption
+  "Progress fills in after the first follow-up run on [next_run_date]".
+- **Interaction.** Hover → tooltip (phase window `D7–D12 · 04 Dec → 09 Dec · 6 days (4 working)`, target, planned
+  and achieved score, actions, assets/findings, owners, tickets). Click a phase segment or an action bar → opens
+  that phase card's detail (C5) with Tab 1 scrolled to the action. Keyboard: segments are `role="button"`.
+- **Module filter.** Segment widths and dates never change (calendar is fixed); action bars of other modules are
+  dimmed to 25% and the counts on segments, bars and tooltips recompute for the selected module. When a phase has
+  no actions in the module, the segment shows "— none in Identity" in muted text.
+- **Empty trailing phases** (plan topped out) render as hatched segments labeled "No actions left — plan tops out
+  at −X%"; phases with no *new* actions but an Extended-effort bar running through them say "roll-out &
+  verification window".
+- Mobile / narrow (< 720px): the ribbon scrolls horizontally inside its card, the cards stay below.
+
+**C4 — Phase cards.** N horizontal cards, one per phase (a grid of N columns; wrap to two rows above 4), each
+with a status chip — **Open now** (`#E7FF00`), **Upcoming** (muted), **Closed · X% fixed** (`#71FFC6`) or
+**Missed** (`#FF4B4B`) — and its calendar window:
 
 ```
 ┌──────────────────────────────────────┐
-│  PHASE 1 — −10%   due 02 Oct         │
+│  PHASE 1 — −10%   due 02 Oct  [Open] │
+│  Window D0–D7 · 25 Sep → 02 Oct · 7d │  ← calendar window, same as the timeline segment
 │  Score: 580 → 522  (official base)   │  ← targets from CES_reported (S0)
 │  VM 326 → 290 · Identity 566 → 540   │  ← module scores at this phase due date (S0b)
 │  Global effect: −1.0 (VM) −11.0 (Id.) │  ← lever_c × ΔModule_c, per module
@@ -756,8 +1002,10 @@ N horizontal cards, one per phase (a grid of N columns; wrap to two rows above 4
 On tracking runs, past-due phase cards also show a red strip "⚠ N missed · −X pts not realized · [status]" and the
 phase receiving recovery work shows "+N carried in" (references/carryover.md §6).
 
-Clicking a card expands the phase detail with **four tabs** (vanilla JS; Tab 4 appears on tracking runs). All three share a filter bar:
-search box, asset type, **owner (Tenable tag)**, owner source (tag / multiple / manual / untagged), ticket status,
+Cards and timeline segments are the same phase: selecting one highlights the other (`#E7FF00` outline).
+
+**C5 — Phase detail.** Clicking a card (or a timeline segment / action bar) expands the phase detail with **four tabs** (vanilla JS; Tab 4 appears on tracking runs). All three share a filter bar:
+**module (Global — all modules / one module, synced with the Module → Global panel)**, search box, asset type, **owner (Tenable tag)**, owner source (tag / multiple / manual / untagged), ticket status,
 Tenable state, "Crown Jewels only", "Flags only".
 
 **Tab 1 — By vulnerability** (default). **One row per Tenable plugin applicable to the phase**, grouped under
@@ -923,6 +1171,9 @@ A short list covering: data source and coverage (e.g. "400 of 552 VPR ≥ 9 find
 third-party findings without plugins, named gaps (assets with high AES but no findings returned), and **owner
 coverage** — which tag category defines the owner (and whether it was auto-detected), % of assets tagged, the
 untagged assets by name, and assets with more than one owner tag.
+*Scale path:* add the disclosures in `references/scale-mode.md` §10 (sizing counts, sample size and
+intervals, pacing mode, `max_actions` cut, recount calls and estimated scopes) and follow its §8 for what the
+By-asset and By-plugin views show.
 
 ---
 
@@ -961,7 +1212,7 @@ next to untagged assets, so the team knows who to ask while the tag is being fix
 | "Change the number of phases" (mid-cycle) | Re-phase the open cycle (section 3) — past-due phases stay locked |
 | "Weekly cycle" / "60-day cycle" | Scale the phase windows proportionally; `next_run_date` = end of cycle |
 | "Focus on Cloud / Identity / OT" | Filter Quick Wins by the requested domain |
-| "Portuguese version" | Dashboard in Portuguese; technical terms (VPR, findings, attack path) stay in English |
+| "Portuguese version" | That is the Q3 answer: dashboard in Portuguese; technical terms (VPR, findings, attack path) stay in English |
 | "For the board" | Expand Section F; collapse Tabs 2–3 by default |
 | "Include regulatory context" | Map actions to LGPD, ISO 27001, NIST CSF, PCI-DSS |
 | "Show only Crown Jewels" | Filter quick wins affecting Crown Jewels |
@@ -970,6 +1221,8 @@ next to untagged assets, so the team knows who to ask while the tag is being fix
 | "Every tag is an owner" | `owner_tag_category = "*"` |
 | "One dashboard per owner" | Add an owner selector that filters every section to one tag owner (same file) |
 | "Only show identities" / "Only show devices" | Pre-set the asset-type filter |
+| "Show the 30-day view" / "timeline" / "Gantt of the phases" | Section C3 is always there; on request also open the dashboard scrolled to it (`#timeline`) |
+| "Show only VM / Identity / Cloud findings" / "open on module X" | Pre-select module X in the Module → Global filter (`MODULE = "X"`); Global stays one click away |
 | "Tracker in Excel" | Deliver the same columns as .xlsx (read the xlsx skill) with a Status dropdown validation |
 | "Target the VM card" / "use card X" | Phase targets on module X's score (S0b step 7); every phase still shows the Global effect |
 | "Give me the Exposure View script" | Deliver Appendix A as `gorr_exposure_view_pull.py` with run instructions |
@@ -1153,191 +1406,4 @@ the plan into the tracker. `rephase` re-plans an open cycle when the phase count
 reference tenant's tracker: 4 phases give output identical to tracker.py; 3, 5 and 6 phases, 4 → 5 on day 4
 and 4 → 3 after F1 was past due all behave as section 3 describes.
 
-```python
-#!/usr/bin/env python3
-"""GORR - run scripts/tracker.py with a chosen number of phases, and re-phase a cycle when that number changes.
-
-tracker.py is built for 4 phases (7/14/21/30 days, 10/20/30/40 %). This wrapper loads it unchanged, swaps the
-phase constants for the plan the user chose, runs it, and stamps the plan into the tracker's cycle.
-
-  # run tracker.py (baseline or tracking) with N phases; everything after "--" goes to tracker.py
-  python3 gorr_phases.py run --tracker <skill>/scripts/tracker.py --phases 5 [--step 10 | --total 40] [--cycle-days 30] \
-          -- --current current.json [--previous prev.json] --out-dir OUT [--run-date YYYY-MM-DD]
-
-  # change the phase count of an open cycle (tracking run): writes a re-phased copy of the previous tracker
-  python3 gorr_phases.py rephase --previous gorr_tracker.json --phases 3 [--step 10 | --total 40] \
-          --run-date YYYY-MM-DD --out prev_rephased.json
-
-Targets are cumulative: default 10 % per phase (N phases -> N x 10 %); --total spreads a total over N phases.
-Phase windows split the cycle evenly (4 phases over 30 days keeps the classic 7/14/21/30). Read-only.
-"""
-import argparse, json, math, os, re, sys
-from datetime import date, datetime, timedelta
-
-LEGACY = {"windows": {1: 7, 2: 14, 3: 21, 4: 30}, "targets": {1: 10, 2: 20, 3: 30, 4: 40}}
-
-
-def day(s):
-    return datetime.strptime(str(s)[:10], "%Y-%m-%d").date()
-
-
-def plan(n, step=None, total=None, cycle_days=30):
-    if not 2 <= n <= 6:
-        sys.exit("phases must be between 2 and 6")
-    if total is not None:
-        targets = {i: round(total * i / n, 1) for i in range(1, n + 1)}
-    else:
-        s = 10.0 if step is None else step
-        targets = {i: round(s * i, 1) for i in range(1, n + 1)}
-    if targets[n] >= 100:
-        sys.exit(f"final target {targets[n]}% is not achievable; lower --step or --total")
-    if n == 4 and cycle_days == 30 and step in (None, 10) and total in (None, 40):
-        return dict(LEGACY["windows"]), dict(LEGACY["targets"])
-    windows = {i: max(1, math.floor(cycle_days * i / n)) for i in range(1, n + 1)}
-    windows[n] = cycle_days
-    return windows, targets
-
-
-def patched_tracker(path, windows, targets, cycle_days):
-    src = open(path, encoding="utf-8").read()
-    phase_set = "{" + ", ".join(f'"{p}"' for p in sorted(windows)) + "}"
-    subs = [
-        (r"^CYCLE_DAYS = \d+", f"CYCLE_DAYS = {cycle_days}"),
-        (r"^PHASE_WINDOWS = \{[^}]*\}", f"PHASE_WINDOWS = {windows!r}"),
-        (r"^PHASE_TARGETS = \{[^}]*\}", f"PHASE_TARGETS = {targets!r}"),
-    ]
-    for pat, rep in subs:
-        src, n = re.subn(pat, rep, src, count=1, flags=re.M)
-        if n != 1:
-            sys.exit(f"tracker.py changed: could not find {pat!r} - update gorr_phases.py")
-    src = src.replace('{"1", "2", "3", "4"}', phase_set)
-    if '{"1", "2", "3", "4"}' in src and len(windows) != 4:
-        sys.exit("tracker.py still has a hard-coded 4-phase set")
-    ns = {"__name__": "gorr_tracker_phased", "__file__": path}
-    exec(compile(src, path, "exec"), ns)
-    return ns
-
-
-def stamp(out_dir, windows, targets, cycle_days, history=None):
-    p = os.path.join(out_dir, "gorr_tracker.json")
-    t = json.load(open(p, encoding="utf-8"))
-    cyc = t["cycle"]
-    cyc["phase_count"] = len(windows)
-    cyc["phase_plan"] = {"cycle_days": cycle_days, "windows_days": {str(k): v for k, v in windows.items()},
-                         "targets_pct": {str(k): v for k, v in targets.items()}}
-    cyc.setdefault("phase_history", history or [{"date": cyc.get("cycle_start"), "phases": len(windows),
-                                                  "event": "baseline plan"}])
-    json.dump(t, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    return cyc
-
-
-def cmd_run(a, rest):
-    prev_cycle = None
-    if "--previous" in rest:
-        pp = rest[rest.index("--previous") + 1]
-        if pp.lower().endswith(".json"):
-            prev_cycle = json.load(open(pp, encoding="utf-8-sig")).get("cycle", {})
-    cycle_days = a.cycle_days
-    if prev_cycle and prev_cycle.get("phase_plan"):                 # tracking run: honour the cycle's own plan
-        pl = prev_cycle["phase_plan"]
-        windows = {int(k): v for k, v in pl["windows_days"].items()}
-        targets = {int(k): v for k, v in pl["targets_pct"].items()}
-        cycle_days = pl.get("cycle_days", cycle_days)
-        if a.phases and a.phases != len(windows):
-            sys.exit(f"previous tracker has {len(windows)} phases but --phases {a.phases}: run 'rephase' first")
-    elif prev_cycle:                                                # tracker from before phase plans = 4 phases
-        n = len(prev_cycle.get("phase_due_dates") or {}) or 4
-        if a.phases and a.phases != n:
-            sys.exit(f"previous tracker has {n} phases but --phases {a.phases}: run 'rephase' first")
-        windows, targets = plan(n, cycle_days=cycle_days)
-        targets = {int(k): float(v) for k, v in (prev_cycle.get("phase_targets_pct") or targets).items()}
-    else:
-        windows, targets = plan(a.phases or 4, a.step, a.total, cycle_days)
-    ns = patched_tracker(a.tracker, windows, targets, cycle_days)
-    sys.argv = ["tracker.py"] + rest
-    rc = ns["main"]()
-    out_dir = rest[rest.index("--out-dir") + 1] if "--out-dir" in rest else "/mnt/user-data/outputs"
-    cyc = stamp(out_dir, windows, targets, cycle_days, (prev_cycle or {}).get("phase_history"))
-    print(json.dumps({"phase_count": cyc["phase_count"], "phase_due_dates": cyc["phase_due_dates"],
-                      "phase_targets_pct": cyc["phase_targets_pct"]}, ensure_ascii=False))
-    return rc
-
-
-def cmd_rephase(a):
-    t = json.load(open(a.previous, encoding="utf-8-sig"))
-    cyc, items = t["cycle"], t["items"]
-    run = day(a.run_date) if a.run_date else date.today()
-    start, end = day(cyc["cycle_start"]), day(cyc["next_run_date"])
-    old_due = {int(p): day(d) for p, d in cyc["phase_due_dates"].items()}
-    old_tg = {int(p): float(v) for p, v in cyc["phase_targets_pct"].items()}
-    old_n = len(old_due)
-    locked = sorted(p for p, d in old_due.items() if d < run)        # windows already closed stay as they were
-    k = len(locked)
-    if a.phases <= k:
-        sys.exit(f"{k} phase(s) already past due; the new plan needs more than {k} phases")
-    _, new_tg = plan(a.phases, a.step, a.total, (end - start).days)
-    due = {p: old_due[p] for p in locked}
-    tg = {p: old_tg[p] for p in locked}
-    span = (end - max(run, start)).days
-    for j in range(k + 1, a.phases + 1):
-        due[j] = max(run, start) + timedelta(days=max(1, math.floor(span * (j - k) / (a.phases - k))))
-        tg[j] = new_tg[j] if not k else round(old_tg[locked[-1]] + (new_tg[a.phases] - old_tg[locked[-1]]) * (j - k) / (a.phases - k), 1)
-    due[a.phases] = end
-    # re-assign items of open phases, keeping each action whole and in its original order
-    base = float(cyc.get("baseline_exposure_score") or 0) or None
-    done = sum(float(i.get("est_score_delta") or 0) for i in items if str(i.get("phase")).isdigit() and int(i["phase"]) in locked)
-    order, acts = [], {}
-    for i in sorted((i for i in items if str(i.get("phase")).isdigit() and int(i["phase"]) not in locked),
-                    key=lambda i: int(i["phase"])):
-        aid = i.get("action_id") or i["item_key"]
-        if aid not in acts:
-            acts[aid] = []; order.append(aid)
-        acts[aid].append(i)
-    p, cum, moved = k + 1, done, []
-    for aid in order:
-        for i in acts[aid]:
-            if str(i["phase"]) != str(p):
-                moved.append({"item_key": i["item_key"], "from": i["phase"], "to": p})
-            i["phase"] = p
-            i["phase_due_date"] = due[p].isoformat()
-        cum += sum(float(i.get("est_score_delta") or 0) for i in acts[aid])
-        if p < a.phases and (base is None or cum >= base * tg[p] / 100):
-            p += 1                     # same rule as the baseline: advance when the target is met, at most one phase per action
-    cyc["phase_due_dates"] = {str(q): due[q].isoformat() for q in sorted(due)}
-    cyc["phase_targets_pct"] = {str(q): tg[q] for q in sorted(tg)}
-    cyc["phase_count"] = a.phases
-    cyc["phase_plan"] = {"cycle_days": (end - start).days,
-                         "windows_days": {str(q): (due[q] - start).days for q in sorted(due)},
-                         "targets_pct": {str(q): tg[q] for q in sorted(tg)}}
-    hist = cyc.get("phase_history") or [{"date": cyc["cycle_start"], "phases": old_n, "event": "baseline plan"}]
-    hist.append({"date": run.isoformat(), "phases": a.phases, "event": f"re-phased {old_n} -> {a.phases}",
-                 "locked_phases": locked, "items_moved": len(moved)})
-    cyc["phase_history"] = hist
-    cyc["phase_planned_delta"] = {}
-    for i in items:
-        if str(i.get("phase")).isdigit():
-            q = str(i["phase"]); cyc["phase_planned_delta"][q] = round(cyc["phase_planned_delta"].get(q, 0) + float(i.get("est_score_delta") or 0), 2)
-    json.dump(t, open(a.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    empty = [q for q in range(k + 1, a.phases + 1) if not any(str(i.get("phase")) == str(q) for i in items)]
-    print(json.dumps({"old_phases": old_n, "new_phases": a.phases, "locked": locked, "moved": moved,
-                      "phase_due_dates": cyc["phase_due_dates"], "phase_targets_pct": cyc["phase_targets_pct"],
-                      "empty_phases": empty}, ensure_ascii=False, indent=1))
-
-
-def main():
-    argv = sys.argv[1:]
-    rest = argv[argv.index("--") + 1:] if "--" in argv else []
-    own = argv[:argv.index("--")] if "--" in argv else argv
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("run"); r.add_argument("--tracker", required=True); r.add_argument("--phases", type=int)
-    r.add_argument("--step", type=float); r.add_argument("--total", type=float); r.add_argument("--cycle-days", type=int, default=30)
-    q = sub.add_parser("rephase"); q.add_argument("--previous", required=True); q.add_argument("--phases", type=int, required=True)
-    q.add_argument("--step", type=float); q.add_argument("--total", type=float); q.add_argument("--run-date"); q.add_argument("--out", required=True)
-    a = ap.parse_args(own)
-    return cmd_run(a, rest) if a.cmd == "run" else cmd_rephase(a)
-
-
-if __name__ == "__main__":
-    sys.exit(main())
-```
+The script ships as `scripts/gorr_phases.py` (unchanged from the version that used to be inlined here).
