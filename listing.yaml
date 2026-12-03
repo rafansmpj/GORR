@@ -11,7 +11,7 @@ description: >
   chart, per-asset, per-plugin and per-owner views, peer benchmark and board summary. Scale mode plans and tracks
   200k+ asset and MSSP tenants through the MCP alone, from exact counts and sampled AES evidence. Read-only.
   English and Portuguese.
-version: "1.6.2"
+version: "1.6.3"
 license: "MIT"
 type: "skill"
 tier: "unreviewed"

@@ -252,7 +252,7 @@ from a 100k-row spreadsheet.
 **Tracking run — recount with a drill-down** (a typical run needs 200–600 count calls, not one per row):
 
 ```bash
-S=$SKILL_DIR/scripts/gorr_scale.py; TR=/mnt/user-data/uploads/gorr_tracker.json
+S=$SKILL_DIR/scripts/gorr_scale.py; TR=$GORR_IN/gorr_tracker.json   # $GORR_IN: see SKILL.md "Where GORR runs"
 python3 $S queries --tracker $TR --stage action --out gorr_work/q_action.jsonl
 #   run every query: tenable_one_search_findings(limit=1, filters=<filters>[, tag=<tag>])
 #   append {"action_id": …, "total": N} lines to gorr_work/recount.jsonl

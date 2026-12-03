@@ -1,7 +1,7 @@
 ---
 name: "gorr"
 metadata:
-  version: "1.6.2"
+  version: "1.6.3"
 description: "GORR (Game Over Risk Reduction) — 30-day plan to cut the Tenable One Exposure Score in N cumulative phases (2–6, default 4: 10-20-30-40%) of Quick Wins ranked by score drop per effort, with Crown Jewel/chokepoint bonuses, on real plugin IDs. Targets the official Exposure View score (fetched, then the run continues); models each module's pull on Global. Asks all questions up front. HTML dashboard (EN/PT): gauge, 30-day timeline/Gantt, Module→Global filter, phase cards, benchmark, board summary, per-asset/plugin/owner and carry-over views, plus a CSV/JSON ticket tracker (owner from Tenable tag) re-imported to verify fixes and flag overdue work. Scale mode: 300k+ assets/MSSP via MCP. Read-only. ALWAYS use when the user asks for GORR, quick wins, a phased or 30-day risk reduction plan, a remediation roadmap, how to reduce their Exposure Score, which vulnerabilities to close first, owner or ticket tracking, a follow-up, missed or overdue items, or uploads a gorr_tracker or gorr_exposure_view file."
 ---
 
@@ -25,6 +25,36 @@ honored for assets that have no owner tag. Details in "Owner from Tenable tags" 
 
 ---
 
+## Where GORR runs — paths and tools by environment
+
+GORR works in **Claude Desktop / claude.ai** (skill uploaded as `gorr.skill`) and in **Claude Code** (this
+repository cloned into `~/.claude/skills/gorr` or `<project>/.claude/skills/gorr`). The flow is the same; only
+file locations and a few tools differ. This file uses three placeholders — resolve them once, before Step 0:
+
+| Placeholder | Claude Desktop / claude.ai (sandbox) | Claude Code |
+|-------------|--------------------------------------|-------------|
+| `$SKILL_DIR` — this skill's files | the folder holding this `SKILL.md` (e.g. under `/mnt/skills/`) | the folder holding this `SKILL.md` (`~/.claude/skills/gorr` or `.claude/skills/gorr`) |
+| `$GORR_IN` — files from the user (tracker, Exposure View JSON) | `/mnt/user-data/uploads/` | the current working directory, plus any path the user names or attaches |
+| `$GORR_OUT` — files for the user (dashboard, tracker, collector) | `/mnt/user-data/outputs/` | the current working directory |
+
+How to tell: if `/mnt/user-data/uploads` exists you are in the Desktop/claude.ai sandbox; otherwise use the
+Claude Code column. `gorr_work/` (scratch and run state) lives under `$GORR_OUT` in both. The scripts default
+`--out-dir` to `$GORR_OUT` from the environment, else `/mnt/user-data/outputs` when it exists, else the
+current folder — still pass `--out-dir` explicitly.
+
+| Need | Claude Desktop / claude.ai | Claude Code |
+|------|----------------------------|-------------|
+| Start-of-run questions | `AskUserQuestion` | `AskUserQuestion` |
+| Tenable data | Tenable One MCP connector | the same Tenable One MCP server added to Claude Code (same tool names) |
+| Hand a file to the user | `SendUserFile` (display `attach`) or `present_files`, whichever is available | write it to `$GORR_OUT` and give its path as a link; also use `SendUserFile` if that tool is present |
+| Run the Exposure View collector | `mcp__remote-devices__*` (`device_request_folder_access`, `device_commit_files`, `device_bash`) when present; otherwise the user runs it | the Bash tool, which runs on the user's machine — only when keys are available without a prompt (Q1 step 3) |
+| Pick up the pulled file | `device_list_dir` + `device_stage_files`, or `$GORR_IN` after an upload | newest `gorr_exposure_view_*.json` in `$GORR_OUT` or the folder the user ran it in |
+
+Tools that are not in the session are simply skipped (e.g. the `device_*` tools never exist in Claude Code);
+never stop a run because a Desktop-only tool is missing.
+
+---
+
 ## Start of every run — all questions first, before any data collection
 
 Every execution asks **everything the run will need from the user at the very start**, before any data
@@ -37,7 +67,7 @@ first run.
 ### Step 0 — silent pre-checks (read-only, a few seconds, no data collection yet)
 
 Do these before asking, so every question can show what was detected and offer real options:
-1. List `/mnt/user-data/uploads/`: tracker (`gorr_tracker.json` / `.csv`, legacy `gore_tracker.*`, or a CSV
+1. List `$GORR_IN`: tracker (`gorr_tracker.json` / `.csv`, legacy `gore_tracker.*`, or a CSV
    with `item_key` / `plugin_id` + `asset_id` + ticket columns) and Exposure View file
    (`gorr_exposure_view_YYYYMMDD_HHMMSS.json`, newest wins; `gorr_exposure_view.json`, `exposure_view_*.json`).
 2. If a tracker is present, read from it: `cycle.cycle_start`, `cycle.phase_count` (or
@@ -78,18 +108,22 @@ flagged as stale if older than 2 days. Options:
   0. **Save the run state.** Write `gorr_work/state.json` with every Round 1 and Round 2 answer plus
      `pull_requested_at` (now, ISO 8601 with timezone). It is what lets the run resume after the pull without
      asking anything again, even when the pull happens in a later turn.
-  1. **Always download the script.** Write Appendix A verbatim to
-     `/mnt/user-data/outputs/gorr_exposure_view_pull.py` and send it with `SendUserFile` (display `attach`), so the
-     user gets a download card in every case. When a folder on their computer is connected (step 2), also write
+  1. **Always hand over the script.** Write Appendix A verbatim to `$GORR_OUT/gorr_exposure_view_pull.py` and
+     deliver it as a file (see "Where GORR runs": a download card on Desktop/claude.ai, a clickable path in
+     Claude Code), so the user gets it in every case. When a folder on their computer is connected (step 2), also write
      the script there with `device_commit_files` if it is missing or differs from Appendix A; never touch
      `tenable_keys.txt`.
-  2. If `mcp__remote-devices__*` tools exist (loaded or deferred) but no folder is connected, call
+  2. *(Desktop/claude.ai only; skip in Claude Code.)* If `mcp__remote-devices__*` tools exist (loaded or deferred) but no folder is connected, call
      `device_request_folder_access` once for a folder to run the collector in (e.g. the user's Documents or
      Downloads, or a folder that already holds `tenable_keys.txt`), with a one-line reason. Don't conclude
      "no computer available" without trying this.
-  3. **Run it yourself when you can.** With a folder and a working `device_bash`: run the script there with
-     `--all`, then go straight to step 5 in the same turn. Missing keys → tell the user to create
-     `tenable_keys.txt` in that folder (never in chat), and wait as in step 4.
+  3. **Run it yourself when you can.** With a folder and a working `device_bash` (Desktop/claude.ai), or in
+     Claude Code with the Bash tool in `$GORR_OUT`: run the script there with `--all`, then go straight to
+     step 5 in the same turn. Run it yourself only when keys are already available without a prompt
+     (`TIO_ACCESS_KEY`/`TIO_SECRET_KEY` set, or a `tenable_keys.txt` next to the script or in the working
+     folder); the collector's hidden-prompt fallback needs a real terminal and cannot be answered from a tool
+     call. Missing keys → tell the user to create `tenable_keys.txt` in that folder (never in chat), and wait
+     as in step 4.
   4. **Otherwise the user runs it, and you resume.** This covers no device tools, access declined, a network or
      proxy refusal, and `device_bash` itself unavailable (e.g. "hypervisor is not running"). Give the two exact
      lines to run in the folder: on Windows `cd "<folder>"` then `python gorr_exposure_view_pull.py --all`; on
@@ -98,7 +132,8 @@ flagged as stale if older than 2 days. Options:
      `gorr_work/state.json` without asking the questions again, and go to step 5.
   5. **Load the new file and continue.** Find the newest `gorr_exposure_view_*.json` whose timestamp (from the
      file name, else its modification time) is at or after `pull_requested_at`: in the connected folder
-     (`device_list_dir`, then `device_stage_files`) or in `/mnt/user-data/uploads/` when the user uploaded it.
+     (`device_list_dir`, then `device_stage_files`), in `$GORR_IN` when the user uploaded it, or — in Claude
+     Code — in `$GORR_OUT` / the folder the user ran it in.
      Check that it parses, has at least one card, has the card the Q6 target needs (the Global card for Global)
      with a score, and has `pulled_at`. Print one line, e.g. "Loaded `gorr_exposure_view_20261130_154512.json` ·
      pulled 15:45 · Global 255 (B) · 7 cards", parse it as S0 describes, and continue with the rest of the run
@@ -174,7 +209,7 @@ Run settings line at the top of the reply.
 
 ## Run modes — decide this first
 
-Look at the conversation and `/mnt/user-data/uploads/` before collecting any data:
+Look at the conversation and `$GORR_IN` before collecting any data:
 
 | Situation | Mode | What happens |
 |-----------|------|--------------|
@@ -283,17 +318,19 @@ Tenable One **Exposure View API** (beta), called outside the MCP:
 
 **Source ladder — take the first that works, and never ask for API keys in chat:**
 1. **Uploaded file.** `gorr_exposure_view_YYYYMMDD_HHMMSS.json` (Appendix A output; several uploads → the
-   newest timestamp), `gorr_exposure_view.json` or a raw `exposure_view_*.json` in `/mnt/user-data/uploads/` →
+   newest timestamp), `gorr_exposure_view.json` or a raw `exposure_view_*.json` in `$GORR_IN` →
    parse it (below). Name the file and its `pulled_at` in Section G.
-2. **User's computer.** If `mcp__remote-devices__*` tools are present and no folder is connected, first ask for
+2. **User's computer.** In Claude Code the Bash tool already runs on the user's machine: write Appendix A to
+   `$GORR_OUT` and run it there with `--all` when keys are available without a prompt (Q1 step 3).
+   On Desktop/claude.ai: if `mcp__remote-devices__*` tools are present and no folder is connected, first ask for
    one with `device_request_folder_access` (Q1 "Generate a new file" path). If a working
    `mcp__remote-devices__device_bash` tool is present, write Appendix A to a
    connected folder and run it there. It reads keys from `TIO_ACCESS_KEY`/`TIO_SECRET_KEY` or a local
    `tenable_keys.txt`; if neither exists, tell the user to create the keys file themselves (never type keys
    into the chat). The collector writes `gorr_exposure_view_<timestamp>.json` next to itself; stage that file,
    load it and continue the run (Q1 step 5).
-3. **Hand over the collector.** Otherwise save Appendix A as `gorr_exposure_view_pull.py`, deliver it with
-   `SendUserFile` as a downloadable file (never only as a code block in the reply), and tell
+3. **Hand over the collector.** Otherwise save Appendix A as `$GORR_OUT/gorr_exposure_view_pull.py`, deliver
+   it as a file (download card or clickable path — never only as a code block in the reply), and tell
    the user: "run it with `--all`, then reply done (or upload the `gorr_exposure_view_<timestamp>.json` it
    writes next to the script) — or just tell me the score Exposure View shows".
    If the user chose **Generate a new file** (or **I'll upload a file**), stop here and wait; when they reply,
@@ -301,7 +338,8 @@ Tenable One **Exposure View API** (beta), called outside the MCP:
    unattended run, continue with the computed score and say the official value is pending.
 4. **Typed value.** A score the user types is `CES_reported` with `source = Exposure View (typed)`.
 5. **None.** Computed score only (S1), labelled as computed.
-The workspace shell usually cannot reach cloud.tenable.com — do not try to call the API from there.
+On Desktop/claude.ai the sandbox shell usually cannot reach cloud.tenable.com — do not try to call the API
+from there. In Claude Code the shell is the user's own machine, so step 2 applies.
 
 **Parsing the file — use ALL cards, not just one.** Every run reads the Global card and every module card.
 Confirmed paths inside `raw.details[card_id]`:
@@ -749,17 +787,17 @@ is built for 4 phases, so **always run it through the phase wrapper** `scripts/g
 loads tracker.py unchanged and swaps in the chosen phase plan), then:
 
 ```bash
-T=/mnt/skills/plugins/gorr/scripts/tracker.py      # use the skill's actual install path
+T=$SKILL_DIR/scripts/tracker.py      # $SKILL_DIR = folder holding this SKILL.md (see "Where GORR runs")
 # Baseline run (N phases from Q2; add --total 40 when the user gave a total instead of 10% per phase)
-python3 $SKILL_DIR/scripts/gorr_phases.py run --tracker $T --phases N -- --current current.json --out-dir /mnt/user-data/outputs
+python3 $SKILL_DIR/scripts/gorr_phases.py run --tracker $T --phases N -- --current current.json --out-dir $GORR_OUT
 # Tracking run, same phase count (the wrapper reads the plan stored in the tracker)
 python3 $SKILL_DIR/scripts/gorr_phases.py run --tracker $T -- --current current.json \
-        --previous /mnt/user-data/uploads/<uploaded tracker> --out-dir /mnt/user-data/outputs
+        --previous $GORR_IN/<uploaded tracker> --out-dir $GORR_OUT
 # Tracking run with a new phase count: re-phase first, then track against the re-phased file
-python3 $SKILL_DIR/scripts/gorr_phases.py rephase --previous /mnt/user-data/uploads/<uploaded tracker> --phases N \
+python3 $SKILL_DIR/scripts/gorr_phases.py rephase --previous $GORR_IN/<uploaded tracker> --phases N \
         --run-date YYYY-MM-DD --out prev_rephased.json
 python3 $SKILL_DIR/scripts/gorr_phases.py run --tracker $T -- --current current.json --previous prev_rephased.json \
-        --out-dir /mnt/user-data/outputs
+        --out-dir $GORR_OUT
 ```
 
 On a baseline, give every phased finding a `phase` between 1 and N. The wrapper stops with an error if the
@@ -786,8 +824,8 @@ item keys will not match.
 ### 5. Generate the Interactive Dashboard
 
 Generate a **standalone HTML file** (inline CSS + vanilla JS — never React/JSX), saved to
-`/mnt/user-data/outputs/gorr_quick_wins_<YYYYMMDD>.html`, and deliver it together with `gorr_tracker.csv`
-and `gorr_tracker.json` via `present_files`. Embed the full tracker as `const TRACKER = {...}` and the
+`$GORR_OUT/gorr_quick_wins_<YYYYMMDD>.html`, and deliver it together with `gorr_tracker.csv`
+and `gorr_tracker.json` with the file-delivery tool of the environment (see "Where GORR runs"). Embed the full tracker as `const TRACKER = {...}` and the
 comparison as `const COMPARISON = {...}`; every view below renders from those objects.
 **Scale mode:** embed the compact file from `gorr_scale.py embed` instead (columnar rows, lookups, sampled
 assets cut to 300, Phases 1–2 / carry-over / Crown Jewel rows only above 4,000 items) and rebuild `TRACKER`

@@ -100,7 +100,7 @@ def cmd_run(a, rest):
     ns = patched_tracker(a.tracker, windows, targets, cycle_days)
     sys.argv = ["tracker.py"] + rest
     rc = ns["main"]()
-    out_dir = rest[rest.index("--out-dir") + 1] if "--out-dir" in rest else "/mnt/user-data/outputs"
+    out_dir = rest[rest.index("--out-dir") + 1] if "--out-dir" in rest else (os.environ.get("GORR_OUT") or ("/mnt/user-data/outputs" if os.path.isdir("/mnt/user-data/outputs") else "."))
     cyc = stamp(out_dir, windows, targets, cycle_days, (prev_cycle or {}).get("phase_history"))
     print(json.dumps({"phase_count": cyc["phase_count"], "phase_due_dates": cyc["phase_due_dates"],
                       "phase_targets_pct": cyc["phase_targets_pct"]}, ensure_ascii=False))

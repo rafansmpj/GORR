@@ -17,6 +17,7 @@ Use `python scripts/bump_version.py <major|minor|patch> "summary"` to bump all t
 
 | Version | Date | Tracker schema | Status | Summary |
 |---------|------|----------------|--------|---------|
+| 1.6.3 | 2026-12-03 | gorr-tracker/1.4 | Released | Claude Code congruence: environment-neutral paths/tools, accurate collector key docs, rebuilt gorr.skill |
 | 1.6.2 | 2026-11-30 | gorr-tracker/1.4 | Draft | Live-verified fixes: owner filters by tag ID, discover command for 300k+ candidate discovery, migrate for v1.6.0 cycles |
 | 1.6.1 | 2026-11-30 | gorr-tracker/1.4 | Draft | 300k+ double check: tag_names owner filters, derived grouped owners, Identity recount at scale, module counts via product |
 | 1.6.0 | 2026-11-30 | gorr-tracker/1.4 | Draft | Scale-mode hardening from the 200k+/500k stress test: compact output, grouped owners, embed, churn probe, safer recounts |
@@ -37,6 +38,24 @@ Use `python scripts/bump_version.py <major|minor|patch> "summary"` to bump all t
 ### Fixed
 
 ---
+
+## [1.6.3] — 2026-12-03
+
+### Added
+- SKILL.md "Where GORR runs" section: `$SKILL_DIR` / `$GORR_IN` / `$GORR_OUT` placeholders and a tool map for
+  Claude Desktop / claude.ai vs Claude Code, so the same flow works in both.
+- README "Where files go" table for Desktop vs Code.
+### Changed
+- SKILL.md, `references/scale-mode.md`: no hardcoded `/mnt/user-data/uploads` / `/mnt/user-data/outputs` paths;
+  Desktop-only tools (`SendUserFile`, `present_files`, `device_*`) marked as such, with the Claude Code equivalent.
+- In Claude Code the Exposure View collector can run through the Bash tool when keys are available without a prompt.
+- `tracker.py` / `gorr_phases.py`: `--out-dir` defaults to `$GORR_OUT`, else `/mnt/user-data/outputs` when it
+  exists, else the current folder.
+- `gorr.skill` rebuilt from the repository files (README and listing.yaml were out of date in the archive).
+### Fixed
+- README described the collector as reading keys only from environment variables and mentioned `.env`; it reads
+  env vars, then `tenable_keys.txt`, then a hidden prompt, and has no `.env` support.
+
 
 ## [1.6.2] — 2026-11-30
 
