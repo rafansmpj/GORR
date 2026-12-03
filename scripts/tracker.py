@@ -6,11 +6,14 @@ that links each prioritized finding (plugin x asset) to an owner, ticket and sta
 Usage
 -----
 Baseline run (first execution, no tracker uploaded):
-    python tracker.py --current current.json --out-dir /mnt/user-data/outputs
+    python tracker.py --current current.json --out-dir <out-dir>
 
 Tracking run (user uploaded a filled tracker .json or .csv):
-    python tracker.py --current current.json --previous /mnt/user-data/uploads/gorr_tracker.csv \
-                      --out-dir /mnt/user-data/outputs
+    python tracker.py --current current.json --previous <in-dir>/gorr_tracker.csv --out-dir <out-dir>
+
+<in-dir>/<out-dir>: /mnt/user-data/uploads and /mnt/user-data/outputs on Claude Desktop / claude.ai,
+the working folder in Claude Code. --out-dir defaults to $GORR_OUT, else /mnt/user-data/outputs when it
+exists, else the current folder.
 
 Carry-over: on tracking runs, every item whose phase due date has passed but that is not
 (fixed in Tenable AND ticket closed) is marked carryover=true, classified, given a recovery phase/date
@@ -909,7 +912,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--current", required=True, help="JSON with this run's findings (see tracker-schema.md)")
     ap.add_argument("--previous", help="Uploaded tracker (.json or .csv) from an earlier run")
-    ap.add_argument("--out-dir", default="/mnt/user-data/outputs")
+    ap.add_argument("--out-dir", default=os.environ.get("GORR_OUT") or ("/mnt/user-data/outputs" if os.path.isdir("/mnt/user-data/outputs") else "."))
     ap.add_argument("--run-date", help="Override run date YYYY-MM-DD (defaults to today)")
     ap.add_argument("--quiet", action="store_true", help="print a one-line summary (< 2 KB); details stay in the files")
     a = ap.parse_args()

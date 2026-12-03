@@ -1,14 +1,14 @@
-# GORR (Game Over Risk Reduction) - Claude Desktop Skill
+# GORR (Game Over Risk Reduction) - Claude Skill for Claude Desktop and Claude Code
 
-A Claude Desktop skill that works with the Tenable Hexa AI MCP to build a 30-day plan for cutting the Tenable One Exposure Score in cumulative phases of Quick Wins, plus a ticket tracker that proves what actually closed.
+A Claude skill for Claude Desktop / claude.ai and Claude Code that works with the Tenable Hexa AI MCP to build a 30-day plan for cutting the Tenable One Exposure Score in cumulative phases of Quick Wins, plus a ticket tracker that proves what actually closed.
 
-**Version 1.6.2** · tracker schema `gorr-tracker/1.4` · see [CHANGELOG](CHANGELOG.md)
+**Version 1.6.3** · tracker schema `gorr-tracker/1.4` · see [CHANGELOG](CHANGELOG.md)
 
 ## What it does
 
 GORR builds an interactive executive dashboard that shows which vulnerabilities to close, in which order and by which date, to reduce the Tenable One Exposure Score across **N cumulative phases instead of a one-shot clean-up**.
 
-- **Official score.** It targets the official Exposure Score from the Tenable One Exposure View API: an uploaded `gorr_exposure_view_*.json` file, or a fresh pull with the bundled collector. The collector uses the API key pair only from environment variables; it never writes credentials to disk.
+- **Official score.** It targets the official Exposure Score from the Tenable One Exposure View API: an uploaded `gorr_exposure_view_*.json` file, or a fresh pull with the bundled collector. The collector reads the API key pair from the `TIO_ACCESS_KEY` / `TIO_SECRET_KEY` environment variables, else from a local `tenable_keys.txt` (next to the script, then the current folder), else from a hidden terminal prompt. It never writes credentials to disk, and GORR never asks for keys in chat.
 - **Module levers.** It models how each module moves the Global score, Identity Exposure IoEs included, so the plan pulls the levers that actually carry the score.
 - **Quick Win ranking.** Actions are ranked by projected score drop per unit of effort, with Crown Jewel (+30%) and attack path chokepoint (+20%) bonuses. Every item is keyed on the real Tenable product, plugin and asset data.
 - **Owners from Tenable tags.** The owner of each asset is read from its Tenable tag on every run. Re-tag an asset in Tenable and its items move to the new owner.
@@ -48,8 +48,16 @@ The repository root is the skill: `SKILL.md`, `references/` (tracker schema, car
 
 - Make sure the Tenable One MCP connector is active in the same Claude environment.
 - **Owner tag category:** tag your assets with an owner category in Tenable (e.g. `Owner:Infra SP`, `Business Unit:Finance`). GORR auto-detects it by name, or tell it "owner is tag X".
-- **Exposure View file (optional):** on the first run, choose "Generate a new file" and GORR gives you `gorr_exposure_view_pull.py`. Run it locally with your API keys from environment variables or a `.env` file; GORR does not ask you to paste API keys into chat.
+- **Exposure View file (optional):** on the first run, choose "Generate a new file" and GORR gives you `gorr_exposure_view_pull.py`. Run it locally with `python gorr_exposure_view_pull.py --all`. It looks for keys in this order: the `TIO_ACCESS_KEY` / `TIO_SECRET_KEY` environment variables, a `tenable_keys.txt` file (`access_key=...` and `secret_key=...` lines) next to the script or in the current folder, then a hidden prompt. `.env` files are not read. GORR does not ask you to paste API keys into chat.
 - Optional context: industry (for the benchmark), language (EN/PT), and filters such as Crown Jewels only, one domain (Cloud / Identity / OT), or regulatory mapping (LGPD, ISO 27001, NIST CSF, PCI-DSS).
+
+### 4. Where files go
+
+| | Claude Desktop / claude.ai | Claude Code |
+|---|---|---|
+| Tracker / Exposure View JSON from a previous run | upload it in the chat | put it in the working folder (or give its path) |
+| Dashboard, tracker, collector script | delivered as downloads | written to the working folder |
+| Exposure View pull | you run the collector on your machine (or Claude runs it in a connected folder, when available) | Claude can run the collector itself through its shell when keys are in the environment variables or `tenable_keys.txt`; otherwise you run it in a terminal |
 
 ## Usage
 
